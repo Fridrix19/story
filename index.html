@@ -57,6 +57,12 @@ button{font-family:var(--px);cursor:pointer}
 .msg.gone{opacity:0;transform:translateX(30%)}
 #pbtns{display:flex;flex-direction:column;gap:calc(var(--u)*1.5);padding:calc(var(--u)*2);background:#1b2233}
 #pbtns:empty{display:none}
+#phnext{display:none;visibility:hidden;text-align:center;color:#ffd35c;background:#1b2233;font-size:max(8px,calc(var(--u)*2.6));padding:calc(var(--u)*2.5) calc(var(--u)*2)}
+#phone.chat #phnext{display:block}
+#phone.chat #pbtns:not(:empty)+#phnext{display:none}
+#phnext.on{visibility:visible;animation:phn .7s ease-in-out infinite alternate}
+@keyframes phn{to{opacity:.45}}
+body.touch #phnext{font-size:max(10px,calc(var(--u)*2.6))}
 #pbtns button{font-size:max(7px,calc(var(--u)*2.6));padding:calc(var(--u)*2.5)}
 .card{background:#20283c;border:calc(var(--u)*1) solid #000;padding:calc(var(--u)*3);display:flex;flex-direction:column;align-items:center;gap:calc(var(--u)*2);align-self:stretch}
 .card canvas{width:calc(var(--u)*36);background:linear-gradient(#f7b78a,#d5718c);border:calc(var(--u)*1) solid #000}
@@ -166,6 +172,7 @@ body.touch .tbtns button{font-size:max(12px,calc(var(--u)*3.4));padding:max(12px
       <div class="ph-top"><div class="ph-ava"><canvas id="phAva" class="px" width="40" height="44"></canvas></div><div><div id="phName"></div><div id="phStatus"></div></div></div>
       <div id="pbody"></div>
       <div id="pbtns"></div>
+      <div id="phnext"></div>
     </div>
     <div id="video" class="hide">
       <div class="vp" id="vpK"><canvas id="vK" class="px" width="40" height="44"></canvas><span>Кристина</span></div>
@@ -179,7 +186,7 @@ body.touch .tbtns button{font-size:max(12px,calc(var(--u)*3.4));padding:max(12px
     <div id="choices" class="hide"></div>
     <div id="dlg" class="hide"><div id="dpor"><canvas id="por" class="px" width="40" height="44"></canvas></div><div class="dtx"><div id="dname"></div><div id="dtext"></div></div><div id="dnext">▼</div></div>
     <div id="title">
-      <div class="t1">МЫ СДЕЛАЛИ ИГРУ</div>
+      <div class="t1">Я СДЕЛАЛ ИГРУ ПРО НАС</div>
       <div class="t2">ИСТОРИИ</div>
       <div class="t3">Фёдор и Кристина</div>
       <div class="tbtns"><button id="bPlay" class="sel">ИГРАТЬ</button><button id="bMap">ГЛАВЫ</button></div>
@@ -1144,6 +1151,7 @@ function drawPortrait(canvas, who) {
 }
 function say(who, text) {
   if (!who) text = tt(text);
+  phRead(); // реплика сама ждёт нажатия
   return new Promise(res => {
     clearTimeout(DLG.hideT);
     const box = $('#dlg'); box.classList.remove('hide');
@@ -1229,26 +1237,41 @@ function phoneOpen(name, status, ava) {
   $('#phName').textContent = name; $('#phStatus').textContent = status || '';
   const g = $('#phAva').getContext('2d'); g.clearRect(0, 0, 40, 44); if (ava) drawPortrait($('#phAva'), ava);
   $('#pbody').innerHTML = ''; $('#pbtns').innerHTML = '';
-  $('#phone').classList.remove('hide'); dim(.65);
+  phRead(); $('#phone').classList.remove('hide', 'chat'); dim(.65);
 }
-function phoneClose() { $('#phone').classList.add('hide'); dim(0); }
+function phoneClose() { phRead(); $('#phone').classList.add('hide'); dim(0); }
+/* переписка идёт по нажатию: следующее сообщение (или закрытие телефона) ждёт, пока прочитают последнее */
+let UNREAD = false, PHT = null;
+function phRead() { UNREAD = false; PHT = null; $('#phnext').classList.remove('on'); }
+function phTap() {
+  if (!UNREAD) return Promise.resolve();
+  return new Promise(res => {
+    $('#phnext').textContent = TOUCH ? '▼ нажми на экран' : '▼ нажми E или кликни'; $('#phnext').classList.add('on');
+    PHT = () => { phRead(); SFX.tick(); res(); };
+  });
+}
+async function phoneEnd() { await phTap(); phoneClose(); }
 function phStatus(s) { $('#phStatus').textContent = s; }
 async function pmsg(side, text, typing) {
-  if (side === 'in') { phStatus('печатает...'); await sleep(typing ?? 500 + text.length * 22); phStatus('в сети'); }
+  await phTap();
+  if (side !== 'bot') $('#phone').classList.add('chat');
+  if (side === 'in') { phStatus('печатает...'); await sleep(typing ?? Math.min(900, 400 + text.length * 12)); phStatus('в сети'); }
   const d = document.createElement('div'); d.className = 'msg ' + side; d.textContent = text;
   const b = $('#pbody'); b.appendChild(d);
   while (b.scrollHeight > b.clientHeight + 2 && b.children.length > 1) b.removeChild(b.firstChild);
   side === 'in' ? SFX.msgIn() : side === 'out' ? SFX.msgOut() : 0;
   await sleep(side === 'out' ? 380 : 250);
+  UNREAD = side !== 'bot';
   return d;
 }
-function pbtns(opts) { return choose(opts, $('#pbtns')); }
+function pbtns(opts) { phRead(); return choose(opts, $('#pbtns')); }
 
 /* =====================================================================
    INPUT
    ===================================================================== */
 function action() {
   if (DLG.active) { DLG.advance(); return; }
+  if (PHT) { PHT(); return; }
   if (CH) { CH.confirm(); return; }
   if (TIM) { TIM.hit(); return; }
   if (BIL) { BIL.hit(); return; }
@@ -1826,7 +1849,7 @@ async function s2ch1() {
   await pmsg('in', 'Ну а когда ещё блины делать');
   await pbtns(['Буду']);
   await pmsg('out', 'Логично. Буду');
-  phoneClose(); emote(F, 'heart', 2);
+  await phoneEnd(); emote(F, 'heart', 2);
   await say(null, 'Блины в час ночи. Конечно, я пошёл.');
   FLAT_PHONE = false; camTarget = null;
   await fade(1);
@@ -2265,7 +2288,7 @@ async function s3ch1() {
       phoneOpen('Кристина', 'в ванне', K);
       await pmsg('out', 'Тут нет');
       await pmsg('in', 'В другой иди ахахах');
-      await sleep(600); phoneClose(); await fade(1);
+      await phoneEnd(); await fade(1);
     } else if (n === 1) {
       await say(null, 'Нутеллы нет. Ещё и кассы не работают.');
       phoneOpen('Кристина', 'всё ещё в ванне', K);
@@ -2273,13 +2296,13 @@ async function s3ch1() {
       await pmsg('in', 'Перепрыгивай');
       await pmsg('out', 'Так кассы не работают один хуй');
       await pmsg('in', 'И что делать');
-      await sleep(600); phoneClose(); KASSA_OFF = false; await fade(1);
+      await phoneEnd(); KASSA_OFF = false; await fade(1);
     } else if (n === 2) {
       phoneOpen('Кристина', 'в сети', K);
       await pmsg('out', 'Да я пробил уже всё. И всех');
       await pmsg('out', 'Ищем нутеллу');
       await pmsg('out', 'Сука, день самоуправления');
-      await sleep(600); phoneClose(); await fade(1);
+      await phoneEnd(); await fade(1);
     }
   }
   JAR = false; SFX.ach(); emote(F, '!!!', 3); hearts(F.x, 136, 6);
@@ -2307,7 +2330,7 @@ async function s3ch2() {
   await pbtns(['Я выхожу']);
   await pmsg('out', 'Я выхожу');
   await pmsg('in', 'Я тут');
-  phoneClose();
+  await phoneEnd();
   control(true, '→ / D — искать Кристину');
   await waitUntil(() => F.x > 400);
   control(false); emote(F, '?', 2);
@@ -2315,7 +2338,7 @@ async function s3ch2() {
   await pmsg('out', 'Я чёт тебя не вижу');
   await pmsg('in', 'Я в квартире ещё');
   await pmsg('in', 'Лечу');
-  await sleep(500); phoneClose();
+  await phoneEnd();
   emote(F, '...', 1.6); await sleep(900);
   K.visible = true; K.x = 600;
   await walkTo(K, F.x + 26, 95); F.dir = 1; K.dir = -1;
@@ -2385,7 +2408,7 @@ async function s3ch3() {
   await pmsg('out', 'Мини тортик. Для мини Мони');
   await pmsg('in', 'Она облопается 😂');
   await pmsg('out', 'И чего. Не жалко. Я её люблю');
-  await sleep(700); phoneClose();
+  await phoneEnd();
   await fade(1); GOOSE = false; camTarget = null;
 
   SCENES.street.mode = 'night'; BAKERY = true;
@@ -2425,7 +2448,7 @@ async function s3ch3() {
   await pmsg('in', 'S наверное. У неё от шеи до хвоста 24–25 см');
   await pbtns(['Хорошо']);
   await pmsg('out', 'Хорошо');
-  await sleep(500); phoneClose();
+  await phoneEnd();
   SCENES.kitchen.mode = 'day'; setScene('kitchen', [K, F, M]); place(F, 50); place(K, 188); place(M, 146); K.dir = M.dir = -1; F.dir = 1; CAKE_FLOOR = 1; camTarget = { x: 126 }; snapCam();
   await fade(0);
   bubble(M, 'ТЯФ!'); SFX.yap();
@@ -2458,7 +2481,7 @@ async function s3ch4() {
   await pmsg('in', 'Федь. Я надеюсь, ты встанешь рано');
   await pmsg('in', 'Пж позвони маме часов в 10, чтоб она меня разбудила в 11:40');
   await pmsg('in', 'Мне нельзя проспать');
-  await sleep(1100); phoneClose(); FLAT_PHONE = false;
+  await phoneEnd(); FLAT_PHONE = false;
   await card('08:07', 'Утро', 1200); clock('08:07'); FLAT_DAY = true;
   F.sleep = false; FLAT_PHONE = true;
   await say(F, 'Так. Ей к 11:40. Значит, будить надо к десяти. Всё понял.');
@@ -2472,7 +2495,7 @@ async function s3ch4() {
   let opts = ['Мама Кристины', 'Кристина', 'Папа Кристины'], tried = 0;
   for (;;) {
     const who = opts[await pbtns(opts)];
-    await pmsg('sys', 'Звоню: ' + who + '...', 0); SFX.ring(); await sleep(1100);
+    await pmsg('sys', 'Звоню: ' + who + '...', 0); SFX.ring(); await sleep(1100); phRead();
     if (who.startsWith('Папа')) {
       if (tried < 2) { await pmsg('sys', 'Занято. Попробуй остальных', 0); continue; }
       await pmsg('sys', 'Взял трубку!', 0); break;
@@ -2480,12 +2503,12 @@ async function s3ch4() {
     tried++; opts = opts.filter(o => o !== who);
     await pmsg('sys', 'Не отвечает', 0); SFX.miss();
   }
-  await sleep(700); phoneClose();
+  await phoneEnd();
   await say(F, 'Здравствуйте! Разбудите, пожалуйста, Кристину. Срочно!');
   phoneOpen('Кристина', 'была в 04:40', K);
   await pmsg('out', 'До мамы не дозвониться, до тебя тоже');
   await pmsg('out', 'Я щас дверь приду ломать');
-  await sleep(700); phoneClose();
+  await phoneEnd();
   await say(F, 'Операция выполнена. Я молодец.');
   await fade(1);
 
@@ -2507,18 +2530,17 @@ async function s3ch4() {
   await pmsg('in', 'И напиздел на меня. Что у меня в комнате');
   await pbtns(['Перечитать её сообщение']);
   await pmsg('sys', '«...чтоб она меня РАЗБУДИЛА в 11:40»', 0);
-  await sleep(1200);
   await pmsg('out', 'Бля, я в глаза долблюсь');
   await pmsg('in', 'Напиши ему, что ты ошибся. Что надо было позже');
   await pmsg('in', 'Я спать');
-  await sleep(500); phoneClose();
+  await phoneEnd();
   emote(F, '!!!', 2);
   await mash(10, 'ЖМИ E — ПИШИ ПАПЕ ИЗВИНЕНИЕ', n => { SFX.tick(); if (n % 3 === 0) bubble(F, ['извините', 'это я', 'каюсь'][n / 3 - 1], .8); });
   phoneOpen('Кристина', 'почти спит', K);
   await pmsg('out', 'Сделано. Спи');
   await pmsg('out', 'Я уже себе гроб купил мысленно');
   await pmsg('in', 'Федя, ты угар');
-  await sleep(800); phoneClose();
+  await phoneEnd();
   toast('Достижение', 'Выжил после звонка папе');
   await fade(1);
 
@@ -2546,7 +2568,7 @@ async function s3ch4() {
   await pmsg('in', 'Моника-копатель');
   await pmsg('out', 'Я тебя, блять, в 17:30 разбужу. Как ты меня');
   await pmsg('in', 'Без проблем');
-  await sleep(1000); phoneClose();
+  await phoneEnd();
   await say(null, 'Четыре операции. Все под контролем. Ну... почти.');
   await fade(1); HERO = F; clock(null);
 }
@@ -2838,7 +2860,7 @@ async function s4ch1() {
   await pmsg('out', 'Ну мне ясности внеси');
   await pmsg('in', 'Хорошо');
   await pmsg('out', 'Даю два дня 🚬');
-  await sleep(900); phoneClose();
+  await phoneEnd();
 
   FLAT_DAY = false; setScene('flat', [F]); camTarget = { x: 330 }; snapCam(); place(F, 310, 140); F.lie = -1; F.sleep = true; clock('16:25');
   await card('16 НОЯБРЯ', 'Тот самый день. 16:25', 1700);
@@ -2851,7 +2873,7 @@ async function s4ch1() {
   await pmsg('in', 'Меня ждут');
   await pmsg('out', 'Ты прекрасно выглядишь');
   await pmsg('out', 'Ты не взяла только меня ☹️');
-  await sleep(900); phoneClose(); FLAT_PHONE = false;
+  await phoneEnd(); FLAT_PHONE = false;
   await say(null, 'Они уехали. Без меня: папа пока не разрешал.');
   await fade(1); camTarget = null;
 
@@ -2879,7 +2901,7 @@ async function s4ch1() {
   await pmsg('in', 'Ну и че не так');
   await pmsg('out', 'Я будто щас пизды приеду давать кому-то. А не на др');
   await pbtns(['Выезжаю']);
-  await sleep(500); phoneClose();
+  await phoneEnd();
   toast('Квест принят', 'Познакомиться со всей семьёй сразу');
   await fade(1);
 }
@@ -2904,7 +2926,7 @@ async function s4ch2() {
   await pmsg('out', 'Я не могу понять, куда ехать. Оно ведёт, я не пойму куда');
   await pmsg('out', 'Какую пиццу я должен проезжать?');
   await pmsg('in', 'Там одна пиццерия по дороге');
-  await sleep(700); phoneClose();
+  await phoneEnd();
   control(true, '→ / D — ищи пиццерию');
   await waitUntil(() => CAR.x > 1000);
   await say(F, 'Пиццерия! Есть. Значит, где-то тут поворот.');
@@ -2913,7 +2935,7 @@ async function s4ch2() {
   phoneOpen('Кристина', 'в сети', K);
   await pmsg('out', 'Я с дороги должен к вам попасть? Или через лесополосу');
   await pmsg('in', 'Пиздкц. Щас');
-  await sleep(700); phoneClose();
+  await phoneEnd();
   await choose(['Свернуть здесь', 'Точно здесь, я чувствую']);
   await walkTo(CAR, 1340, 70);
   await fade(1); keepRight(false); HERO = F;
@@ -3010,7 +3032,7 @@ async function s4ch3() {
   walkTo(LY, 456, 50);
   phoneOpen('Мама', 'сидит через стол', MA);
   await pmsg('in', 'Поухаживай за Федей. Дай ему покушать');
-  await sleep(1100); phoneClose();
+  await phoneEnd();
   emote(K, 'heart', 1.8);
   await say(K, 'Так. Мама сказала тебя кормить.');
   await mash(8, 'ЖМИ E — ЕШЬ, ТЕБЯ УГОЩАЮТ', () => { SFX.nom(); bubble(F, 'ням', .5); });
@@ -3180,7 +3202,7 @@ async function s4ch5() {
   await pmsg('in', 'УРА');
   await pmsg('out', 'м');
   await pmsg('in', 'У МЕНЯ ЛТЕ ПОЯВИЛСЯ');
-  await sleep(2200); phoneClose(); stopSong(); clock(null);
+  await phoneEnd(); stopSong(); clock(null);
 }
 
 /* =====================================================================
