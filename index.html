@@ -574,24 +574,31 @@ function blip(v) { tone(v * (0.94 + Math.random() * .12), .035, 'square', .025);
 const MELODY = [[76,1],[76,1],[79,1],[76,1],[74,2],[72,2],[74,1],[76,1],[74,1],[72,1],[69,4],
                 [72,1],[72,1],[76,1],[72,1],[71,2],[69,2],[71,1],[72,1],[74,1],[71,1],[67,4]];
 const BASS = [48, 45, 41, 43];
-let songTimer = null, songAudio = null, songOn = false;
-const SONGS = {};
-function prepSongs() { // телефоны дают включать музыку только после касания — «будим» файлы заранее
-  for (const f of [SONG_FILE, YAD_FILE]) {
-    if (SONGS[f]) continue;
-    const a = SONGS[f] = new Audio(f); a.preload = 'auto'; a.muted = true;
-    const p = a.play(), done = () => { if (songAudio !== a) a.pause(); a.muted = false; };
-    p ? p.then(done, () => { a.muted = false; }) : done();
+let songTimer = null, songOn = false, songReady = false;
+/* один плеер на всю игру. Вне сцен с музыкой в нём лежит тишина, поэтому ни телефон, ни наушники не могут включить песню в меню */
+const SILENT = (() => { const n = 800, b = new Uint8Array(44 + n), v = new DataView(b.buffer), s = (o, t) => { for (let i = 0; i < 4; i++) b[o + i] = t.charCodeAt(i); };
+  s(0, 'RIFF'); v.setUint32(4, 36 + n, true); s(8, 'WAVE'); s(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); s(36, 'data'); v.setUint32(40, n, true); b.fill(128, 44);
+  return 'data:audio/wav;base64,' + btoa(String.fromCharCode(...b)); })();
+const songEl = new Audio(), SONG_URL = {};
+songEl.src = SILENT;
+songEl.addEventListener('playing', () => { if (!songOn && songEl.loop) songEl.pause(); });
+function prepSongs() { // телефоны дают включать музыку только после касания — «будим» плеер тишиной, а песни просто скачиваем
+  if (songOn) { if (songEl.loop && songEl.paused && !document.hidden) songEl.play().catch(() => { }); return; }
+  if (!songReady) { const p = songEl.play(); p ? p.then(() => { songReady = true; }, () => { }) : songReady = true; }
+  if (location.protocol !== 'file:') for (const f of [SONG_FILE, YAD_FILE]) {
+    if (f in SONG_URL) continue;
+    SONG_URL[f] = '';
+    fetch(f).then(r => { if (!r.ok) throw 0; return r.blob(); }).then(b => { SONG_URL[f] = URL.createObjectURL(b); }).catch(() => { });
   }
 }
 function startSong(file = SONG_FILE, from = SONG_START) {
   if (songOn) return; songOn = true;
-  const a = songAudio = SONGS[file] || (SONGS[file] = new Audio(file));
-  a.muted = false; a.volume = .55; a.loop = true;
-  try { a.currentTime = from; } catch (e) { }
-  const p = a.play(); p && p.catch(() => { if (songOn && songAudio === a) { songAudio = null; if (file === SONG_FILE) chipSong(); } });
+  const url = SONG_URL[file] || file;
+  songEl.src = url; songEl.volume = .55; songEl.loop = true;
+  if (from) try { songEl.currentTime = from; } catch (e) { }
+  const p = songEl.play(); p && p.catch(() => { if (songOn && songEl.loop && file === SONG_FILE) { songEl.loop = false; songEl.src = SILENT; chipSong(); } });
 }
-document.addEventListener('visibilitychange', () => { if (!songAudio) return; if (document.hidden) songAudio.pause(); else if (songOn) songAudio.play().catch(() => { }); });
+document.addEventListener('visibilitychange', () => { if (!songOn || !songEl.loop) return; if (document.hidden) songEl.pause(); else songEl.play().catch(() => { }); });
 function chipSong() {
   let i = 0, u = 0; const step = .19;
   const go = () => {
@@ -605,7 +612,7 @@ function chipSong() {
   };
   go();
 }
-function stopSong() { songOn = false; clearTimeout(songTimer); if (songAudio) { songAudio.pause(); songAudio = null; } }
+function stopSong() { songOn = false; clearTimeout(songTimer); if (songEl.loop) { songEl.pause(); songEl.loop = false; songEl.src = SILENT; } }
 
 /* =====================================================================
    ENTITIES
